@@ -914,7 +914,9 @@ struct SocketHandShakePlugin : public HandShakePlugin {
         }
     }
 
-    virtual ~SocketHandShakePlugin() {
+    virtual ~SocketHandShakePlugin() { stopDaemon(); }
+
+    void stopDaemon() override {
         if (listener_running_) {
             listener_running_ = false;
             if (wake_pipe_[1] >= 0) {

@@ -36,6 +36,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <mutex>
 #include <new>
 #include <set>
@@ -1767,6 +1768,57 @@ TEST_F(TransferMetadataRpcOwnershipTest,
     EXPECT_EQ(fcntl(listener, F_GETFD), -1);
     EXPECT_NE(fcntl(replacement, F_GETFD), -1);
     close(replacement);
+}
+
+TEST_F(TransferMetadataRpcOwnershipTest,
+       FreeEngineStopsHandshakeListenerBeforeReturning) {
+    TransferEngine engine(false);
+    ASSERT_EQ(engine.init(P2PHANDSHAKE, "127.0.0.1"), 0);
+    // Holding the metadata keeps the plugin alive past freeEngine(), so only an
+    // explicit stop can end the listener.
+    auto metadata = engine.getMetadata();
+    ASSERT_NE(metadata, nullptr);
+    const std::string server_name =
+        "127.0.0.1:" + std::to_string(engine.getRpcPort());
+
+    std::promise<void> entered, release;
+    auto released = release.get_future().share();
+    std::atomic<int> calls{0};
+    ASSERT_EQ(metadata->startHandshakeDaemon(
+                  [&](const TransferMetadata::HandShakeDesc &,
+                      TransferMetadata::HandShakeDesc &) {
+                      if (calls.fetch_add(1) == 0) {
+                          entered.set_value();
+                          released.wait();
+                      }
+                      return 0;
+                  },
+                  engine.getRpcPort(), -1),
+              0);
+
+    TransferMetadata client(P2PHANDSHAKE);
+    auto handshake = std::async(std::launch::async, [&] {
+        TransferMetadata::HandShakeDesc request, response;
+        return client.sendHandshake(server_name, request, response);
+    });
+    const bool callback_entered =
+        entered.get_future().wait_for(std::chrono::seconds(10)) ==
+        std::future_status::ready;
+    EXPECT_TRUE(callback_entered);
+
+    auto freed =
+        std::async(std::launch::async, [&] { return engine.freeEngine(); });
+    // freeEngine() must wait for the handshake that is still being served.
+    EXPECT_EQ(freed.wait_for(std::chrono::milliseconds(200)),
+              std::future_status::timeout);
+    release.set_value();
+    EXPECT_EQ(freed.get(), 0);
+    EXPECT_EQ(handshake.get(), 0);
+
+    // No handshake may reach the callback once freeEngine() has returned.
+    TransferMetadata::HandShakeDesc request, response;
+    EXPECT_NE(client.sendHandshake(server_name, request, response), 0);
+    EXPECT_EQ(calls.load(), 1);
 }
 
 TEST_F(TransferMetadataRpcOwnershipTest,

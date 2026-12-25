@@ -659,6 +659,9 @@ int TransferEngineImpl::freeEngine() {
         } else {
             metadata_->removeRpcMetaEntry(local_server_name_);
         }
+        // The handshake callback points into a transport, so the listener must
+        // be stopped before the transports are destroyed.
+        metadata_->stopHandshakeDaemon();
     }
     rpc_meta_entry_conflict_ = false;
     multi_transports_.reset();

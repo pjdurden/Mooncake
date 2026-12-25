@@ -370,6 +370,11 @@ class TransferMetadata {
     int startHandshakeDaemon(OnReceiveHandShake on_receive_handshake,
                              uint16_t listen_port, int sockfd);
 
+    // Stops serving peer requests and waits for the one in progress. Call it
+    // before destroying the owner of the startHandshakeDaemon() callback.
+    // Outgoing requests still work. No-op if the daemon is not running.
+    void stopHandshakeDaemon();
+
     int sendHandshake(const std::string &peer_server_name,
                       const HandShakeDesc &local_desc,
                       HandShakeDesc &peer_desc);
